@@ -1,14 +1,18 @@
 """
 Main Experiment Runner
 ======================
-Replication of: "Group Recommendation Based on Heterogeneous Graph
-Algorithm for EBSNs" — Wu et al., IEEE Access 2023.
+Replication + Extension of: "Group Recommendation Based on Heterogeneous
+Graph Algorithm for EBSNs" — Wu et al., IEEE Access 2023.
+
+Extensões em relação ao artigo original:
+  1. Métrica NDCG@K adicionada ao conjunto de avaliação
+  2. Desvio padrão reportado entre folds (além da média)
 
 Uso:
-  # dados sinteticos (teste rapido)
+  # dados sintéticos (teste rápido)
   python main.py
 
-  # dataset real com subconjunto de 1000 usuarios
+  # dataset real com subconjunto de 1000 usuários
   python main.py --data_dir ./meetup_dataset-main --max_users 1000
 
   # dataset real maior, todos os 4 folds (mais fiel ao artigo)
@@ -45,7 +49,7 @@ GRAPH_PARAMS = dict(
 
 
 # ---------------------------------------------------------------------------
-# Constroi o grafo a partir do dicionario de dados
+# Constrói o grafo a partir do dicionário de dados
 # ---------------------------------------------------------------------------
 
 def build_graph_from_data(data, params=None):
@@ -61,11 +65,11 @@ def build_graph_from_data(data, params=None):
 
 
 # ---------------------------------------------------------------------------
-# Roda todos os metodos para um fold
+# Roda todos os métodos para um fold
 # ---------------------------------------------------------------------------
 
 def run_fold(hg, train_memberships, test_memberships, top_n, theta, seed, eval_users):
-    """Executa todos os metodos de recomendacao em um unico fold."""
+    """Executa todos os métodos de recomendação em um único fold."""
 
     train_joined = defaultdict(set)
     for u, g in train_memberships:
@@ -103,14 +107,57 @@ def run_fold(hg, train_memberships, test_memberships, top_n, theta, seed, eval_u
 
 
 # ---------------------------------------------------------------------------
+# Imprime tabela de métricas com desvio padrão
+# ---------------------------------------------------------------------------
+
+def print_final_table(fold_metrics, top_n):
+    """
+    Imprime a tabela final com média ± desvio padrão entre folds.
+    O desvio padrão mede o quanto os resultados variam entre os folds —
+    quanto menor, mais estável e confiável é o método.
+    """
+    k = top_n
+    print(f"\n{'Método':<20} {'MRR':>14} {'NDCG@K':>14} {'P@K':>14} {'R@K':>14} {'F-Measure':>14}")
+    print("-" * 92)
+
+    final = {}
+    for method in METHOD_ORDER:
+        fold_list = fold_metrics[method]
+        if not fold_list:
+            continue
+
+        def mean_std(key):
+            vals = [f[key] for f in fold_list]
+            return np.mean(vals), np.std(vals)
+
+        mrr_m,  mrr_s  = mean_std("MRR")
+        ndcg_m, ndcg_s = mean_std(f"NDCG@{k}")
+        p_m,    p_s    = mean_std(f"P@{k}")
+        r_m,    r_s    = mean_std(f"R@{k}")
+        f_m,    f_s    = mean_std("F-Measure")
+
+        final[method] = {
+            "MRR": mrr_m, f"NDCG@{k}": ndcg_m,
+            f"P@{k}": p_m, f"R@{k}": r_m, "F-Measure": f_m,
+        }
+
+        def fmt(m, s): return f"{m:.4f}±{s:.4f}"
+        print(f"{method:<20} {fmt(mrr_m,mrr_s):>14} {fmt(ndcg_m,ndcg_s):>14} "
+              f"{fmt(p_m,p_s):>14} {fmt(r_m,r_s):>14} {fmt(f_m,f_s):>14}")
+
+    print("-" * 92)
+    return final
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 def main(args):
-    print("=" * 60)
+    print("=" * 70)
     print(" Group Recommendation via Heterogeneous Graph (EBSNs)")
-    print(" Replication of Wu et al., IEEE Access 2023")
-    print("=" * 60)
+    print(" Replication + Extension of Wu et al., IEEE Access 2023")
+    print("=" * 70)
 
     # ---- Step 1: Carregar dados ----
     if args.data_dir:
@@ -119,7 +166,7 @@ def main(args):
             args.data_dir, max_users=args.max_users, verbose=True, seed=args.seed
         )
     else:
-        print("\n[Step 1] Gerando dataset sintetico ...")
+        print("\n[Step 1] Gerando dataset sintético ...")
         raw_data = generate_synthetic_meetup(
             n_users=args.n_users, n_groups=args.n_groups,
             n_interests=args.n_interests, n_events=args.n_events,
@@ -137,23 +184,21 @@ def main(args):
         print(f"  Fold {i+1}: treino={len(tr):,}  teste={len(te):,}")
 
     # ---- Steps 3-5: Loop sobre os folds ----
-    # Acumula metricas de cada fold para calcular a media no final
-    fold_metrics = {m: [] for m in METHOD_ORDER}   # {metodo: [metricas_fold1, ...]}
+    fold_metrics = {m: [] for m in METHOD_ORDER}
 
     for fold_idx, (train_memberships, test_memberships) in enumerate(folds):
-        print(f"\n{'='*60}")
+        print(f"\n{'='*70}")
         print(f" FOLD {fold_idx+1} / {args.n_folds}")
-        print(f"{'='*60}")
+        print(f"{'='*70}")
 
-        # Grafo construido SOMENTE com dados de treino deste fold
         train_data = dict(raw_data)
         train_data["memberships"] = train_memberships
 
-        print(f"\n[Step 3] Construindo grafo heterogeneo (fold {fold_idx+1}) ...")
+        print(f"\n[Step 3] Construindo grafo heterogêneo (fold {fold_idx+1}) ...")
         hg = build_graph_from_data(train_data, params=GRAPH_PARAMS)
         hg.summary()
 
-        print(f"\n[Step 4] Rodando metodos de recomendacao (fold {fold_idx+1}) ...")
+        print(f"\n[Step 4] Rodando métodos de recomendação (fold {fold_idx+1}) ...")
         results, ground_truth = run_fold(
             hg, train_memberships, test_memberships,
             top_n=args.top_n, theta=args.theta,
@@ -161,56 +206,42 @@ def main(args):
         )
 
         if ground_truth is None:
-            print(f"  [AVISO] Fold {fold_idx+1} sem usuarios de teste validos — pulando.")
+            print(f"  [AVISO] Fold {fold_idx+1} sem usuários de teste válidos — pulando.")
             continue
 
-        print(f"  Avaliando sobre {len(ground_truth)} usuarios ...")
+        print(f"  Avaliando sobre {len(ground_truth)} usuários ...")
 
-        print(f"\n[Step 5] Metricas do fold {fold_idx+1} (K={args.top_n}):")
-        print("-" * 60)
-        print(f"{'Metodo':<20} {'MRR':>8} {'P@K':>8} {'R@K':>8} {'F-Measure':>10}")
-        print("-" * 60)
+        k = args.top_n
+        print(f"\n[Step 5] Métricas do fold {fold_idx+1} (K={k}):")
+        print("-" * 76)
+        print(f"{'Método':<20} {'MRR':>8} {'NDCG@K':>8} {'P@K':>8} {'R@K':>8} {'F-Measure':>10}")
+        print("-" * 76)
         for method in METHOD_ORDER:
-            m = evaluate_all(results[method], ground_truth, k=args.top_n)
+            m = evaluate_all(results[method], ground_truth, k=k)
             fold_metrics[method].append(m)
-            print(f"{method:<20}  {m['MRR']:>8.4f}  {m[f'P@{args.top_n}']:>8.4f}"
-                  f"  {m[f'R@{args.top_n}']:>8.4f}  {m['F-Measure']:>10.4f}")
-        print("-" * 60)
+            print(f"{method:<20}  {m['MRR']:>8.4f}  {m[f'NDCG@{k}']:>8.4f}"
+                  f"  {m[f'P@{k}']:>8.4f}  {m[f'R@{k}']:>8.4f}  {m['F-Measure']:>10.4f}")
+        print("-" * 76)
 
-    # ---- Step 6: Media dos folds (resultado final) ----
+    # ---- Step 6: Resultado final com média ± desvio padrão ----
     completed = [m for m in METHOD_ORDER if fold_metrics[m]]
     if not completed:
         print("\nNenhum fold completado. Encerrando.")
         return
 
     n_completed = len(fold_metrics[completed[0]])
-    print(f"\n{'='*60}")
-    print(f" RESULTADO FINAL — media de {n_completed} fold(s)")
-    print(f"{'='*60}")
-    print(f"\n[Step 6] Media dos {n_completed} folds (K={args.top_n}):")
-    print("-" * 60)
-    print(f"{'Metodo':<20} {'MRR':>8} {'P@K':>8} {'R@K':>8} {'F-Measure':>10}")
-    print("-" * 60)
+    print(f"\n{'='*70}")
+    print(f" RESULTADO FINAL — média ± desvio padrão de {n_completed} fold(s)")
+    print(f"{'='*70}")
+    print(f"\n[Step 6] Resumo (K={args.top_n}):")
 
-    final_metrics = {}
-    for method in METHOD_ORDER:
-        fold_list = fold_metrics[method]
-        if not fold_list:
-            continue
-        avg = {
-            "MRR":       round(np.mean([f["MRR"]       for f in fold_list]), 4),
-            f"P@{args.top_n}": round(np.mean([f[f"P@{args.top_n}"] for f in fold_list]), 4),
-            f"R@{args.top_n}": round(np.mean([f[f"R@{args.top_n}"] for f in fold_list]), 4),
-            "F-Measure": round(np.mean([f["F-Measure"] for f in fold_list]), 4),
-        }
-        final_metrics[method] = avg
-        print(f"{method:<20}  {avg['MRR']:>8.4f}  {avg[f'P@{args.top_n}']:>8.4f}"
-              f"  {avg[f'R@{args.top_n}']:>8.4f}  {avg['F-Measure']:>10.4f}")
+    final_metrics = print_final_table(fold_metrics, args.top_n)
 
-    print("-" * 60)
-    hetero_mrr = final_metrics.get("HeteroRandom", {}).get("MRR", 0)
-    print(f"\n✓ HeteroRandom MRR (media) = {hetero_mrr:.4f}")
-    print(f"  (Artigo reporta 0.511 no dataset Meetup completo, media de 4 folds.)")
+    hetero_mrr  = final_metrics.get("HeteroRandom", {}).get("MRR", 0)
+    hetero_ndcg = final_metrics.get("HeteroRandom", {}).get(f"NDCG@{args.top_n}", 0)
+    print(f"\n✓ HeteroRandom MRR  (média) = {hetero_mrr:.4f}")
+    print(f"✓ HeteroRandom NDCG (média) = {hetero_ndcg:.4f}")
+    print(f"  (Artigo reporta MRR=0.511 no dataset Meetup completo, média de 4 folds.)")
 
 
 if __name__ == "__main__":
@@ -222,13 +253,9 @@ if __name__ == "__main__":
     parser.add_argument("--top_n",       type=int,   default=5)
     parser.add_argument("--theta",       type=float, default=0.3)
     parser.add_argument("--seed",        type=int,   default=42)
-    parser.add_argument("--n_folds",     type=int,   default=4,
-                        help="Numero de folds do cross-validation (padrao=4, como no artigo)")
-    parser.add_argument("--data_dir",    type=str,   default=None,
-                        help="Caminho para a pasta meetup_dataset-main")
-    parser.add_argument("--max_users",   type=int,   default=None,
-                        help="Limitar a N usuarios (ex: 1000, 5000, 10000)")
-    parser.add_argument("--eval_users",  type=int,   default=100,
-                        help="Usuarios avaliados por fold (padrao=100, como no artigo)")
+    parser.add_argument("--n_folds",     type=int,   default=4)
+    parser.add_argument("--data_dir",    type=str,   default=None)
+    parser.add_argument("--max_users",   type=int,   default=None)
+    parser.add_argument("--eval_users",  type=int,   default=100)
     args = parser.parse_args()
     main(args)
